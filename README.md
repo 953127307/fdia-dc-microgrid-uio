@@ -1,6 +1,6 @@
 # Data-Driven Unknown Input Observers for FDIA Detection in DC Microgrids
 
-A from-scratch reproduction of the data-driven attack-detection method in:
+A from-scratch **MATLAB** reproduction of the data-driven attack-detection method in:
 
 > G. Yang, L. Herrera, X. Yao, **"False Data Injection Attack Detection in DC Microgrids
 > Based on Data-Driven Unknown Input Observers,"** *IEEE J. Emerg. Sel. Topics Power
@@ -9,7 +9,7 @@ A from-scratch reproduction of the data-driven attack-detection method in:
 A bank of **unknown input observers (UIOs), built from input/output data alone — with no
 knowledge of the line, converter, or controller parameters** — detects and *localizes*
 false-data-injection (FDIA) attacks on the communication links of a four-DGU DC microgrid.
-Reproduces the paper's simulation study (Section IV) end-to-end in pure Python.
+Reproduces the paper's simulation study (Section IV) end-to-end in pure MATLAB.
 
 ![Constant FDIA on link (2,1): detected and localized](figures/fig_fdia_21.png)
 
@@ -27,14 +27,15 @@ changes but sharp to attacks**.
 
 ## What's implemented
 
-| Module | Contents |
+| File | Contents |
 |---|---|
-| `params.py` | Table I electrical parameters; ring topology; 8 communication links |
-| `dgu.py` | Per-DGU 3-state model (Eq. 1–3); primary state-feedback by pole placement |
-| `microgrid.py` | 4-DGU interconnection (R-L tie-lines) + droop primary + consensus secondary control (Eq. 12–16); RK4 simulation |
-| `identification.py` | Data-based model `[B\|A]=X₁ₜ·[U₀ₜ;X₀ₜ]⁺`, `C=Y₀ₜ·X₀ₜ⁺` via Willems' lemma (Eq. 8–10) |
-| `uio.py` | UIO design (Algorithm 1): input decoupling `H`, `A*`, gain `K₁` by pole placement **or** the SDP/LMI of Eq. 34–35 (cvxpy); residual generator |
-| `run_experiments.py` | The four attack scenarios + figures |
+| `params.m` | Table I electrical parameters; ring topology; 8 communication links |
+| `primary_gains.m`, `dgu_ct.m` | Per-DGU 3-state model (Eq. 1–3); primary state-feedback by pole placement |
+| `microgrid_model.m`, `simulate_microgrid.m` | 4-DGU interconnection (R-L tie-lines) + droop primary + consensus secondary control (Eq. 12–16); RK4 simulation |
+| `identify_dgu.m` | Data-based model `[B\|A]=X₁·[U₀;X₀]⁺`, `C=Y₀·X₀⁺` via Willems' lemma (Eq. 8–10) |
+| `design_uio.m`, `residual_normsq.m` | UIO design (Algorithm 1): input decoupling `H`, `A*`, gain `K₁` by pole placement **or** the SDP/LMI of Eq. 34–35 (YALMIP+MOSEK); residual generator |
+| `run_experiments.m` | The four attack scenarios + figures |
+| `selftests.m` | Module checks: identification vs the exact ZOH model, UIO stability |
 
 **Pipeline:** simulate the microgrid → collect excited I/O data per DGU → identify each
 data-based model → design one UIO per link → feed each UIO its received measurement →
@@ -42,20 +43,23 @@ flag any link whose residual ‖r‖² crosses the threshold.
 
 ## Reproduced results
 
-Eight UIOs monitor the network; detection threshold on ‖r‖² is **0.05**.
+Eight UIOs monitor the network; the detection threshold on ‖r‖² is **0.025** (chosen
+below the attacked-link residual, as the paper selects T_att). Axes and attack timing match
+the paper's Fig. 4–7.
 
 | Scenario | Attacked link ‖r‖² | All other links | Figure |
 |---|---|---|---|
-| Load changes, **no attack** | — (max over *all* links = **1.3·10⁻⁹**) | below threshold | `fig_loadchange.png` |
-| Constant FDIA on (2,1) | **0.42** (peak 1.05) | ~10⁻²⁶ | `fig_fdia_21.png` |
-| Sequential FDIA on (3,4) then (3,2) | **0.73**, **3.20** | ~10⁻²⁶ | `fig_fdia_multi.png` |
-| Time-varying FDIA on (2,1) | **1.56** | ~10⁻²⁶ | `fig_fdia_timevarying.png` |
+| Load changes, **no attack** | — (max over *all* links = **4·10⁻¹⁰**) | below threshold | `fig_loadchange.png` |
+| Constant FDIA on (2,1) | **0.045** (clean step, no overshoot) | ~10⁻²⁵ | `fig_fdia_21.png` |
+| Sequential FDIA on (3,4) then (3,2) | **0.080 / 0.080** | ~10⁻²⁵ | `fig_fdia_multi.png` |
+| Time-varying FDIA on (2,1) | band **~0.05–0.11** | ~10⁻²⁵ | `fig_fdia_timevarying.png` |
 
 Key reproduced claims:
 - **Localization** — under an FDIA on link (j,i), *only* that UIO's residual rises; the
-  other seven stay at ~10⁻²⁶. Sequential attacks are localized without conflict.
+  other seven stay at ~10⁻²⁵. Sequential attacks are localized without conflict.
 - **No false alarms** — three load steps move the operating point but leave every residual
-  at ~10⁻⁹ (the unknown-input decoupling works).
+  at ~10⁻¹⁰ (the unknown-input decoupling works; the zoomed inset in `fig_loadchange.png`
+  shows the tiny per-step bumps, ~8 decades below the threshold).
 - **Data efficiency** — the data-based model matches the true (ZOH) model to ~10⁻⁶, and
   reproduces with the paper's **minimum of 11 samples** just as well as with 200.
 
@@ -75,24 +79,29 @@ operates — not the converter-switching / OPAL-RT hardware-in-the-loop rig of S
 - The **secondary-control PI gains and coupling gain are not listed in the paper**; they are
   tuned here for clean voltage averaging and current sharing. The data-driven UIO never
   uses them — it only sees data.
-- The SDP (Eq. 34–35) certifies error-dynamics stability via an LMI; the headline figures
-  use pole placement at radius ≈0.9 for a clearly sustained, easily-thresholded residual.
-  Both designs are in `uio.py`.
+- **Matching the paper's clean residual is a primary-control design choice** (the paper
+  notes the primary gains "can be varied" per DGU): raising the primary-loop bandwidth
+  (`BW` ≈ 3.5 in `run_experiments.m`) makes the 20 µs ZOH model mix the states enough to
+  shrink the residual's *instantaneous attack feedthrough*, turning the onset into the
+  paper's "small delay, then increase to a steady state." A slower observer
+  (`OBS_RADIUS` ≈ 0.98) then sets the sustained level, and the threshold sits below it.
+  `BW`, `OBS_RADIUS`, and `THRESHOLD` are the three knobs at the top of `run_experiments.m`.
+- The SDP/LMI of Eq. 34–35 (error-dynamics stability certificate) is also implemented in
+  `design_uio.m` (`design_uio(..., 'sdp')`).
 
 ## Run
 
-```bash
-pip install -r requirements.txt
-python run_experiments.py          # -> figures/fig_*.png
+In MATLAB (developed on **R2023b**), from the repository folder:
+
+```matlab
+selftests          % per-module verifications (prints ID accuracy + UIO checks)
+run_experiments    % -> figures/fig_*.png  (the four scenarios)
 ```
 
-Module self-tests (each prints a verification):
-
-```bash
-python dgu.py              # per-DGU stability + steady-state tracking
-python identification.py   # data-based model vs exact ZOH model (incl. 11-sample case)
-python uio.py              # UIO stability + residual: blind to load, sharp to FDIA
-```
+**Requirements:** MATLAB with the **Control System Toolbox** (`place`, `c2d`, `ss`).
+The SDP/LMI gain path (`design_uio(..., 'sdp')`) additionally needs
+[YALMIP](https://yalmip.github.io/) + a semidefinite solver (e.g. MOSEK); the headline
+figures use pole placement and need neither.
 
 ## Note
 

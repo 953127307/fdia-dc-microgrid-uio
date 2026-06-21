@@ -1,4 +1,12 @@
-__pycache__/
-*.pyc
+# MATLAB
+*.asv
+*.m~
+*.mat
+*.slxc
+slprj/
+codegen/
+octave-workspace
+
+# scratch
 _tools/
 figures/_*.png
